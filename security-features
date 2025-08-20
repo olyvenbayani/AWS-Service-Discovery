@@ -1,0 +1,51 @@
+#!/bin/bash
+# AWS Security Discovery Script (per account, all regions)
+# Requires: AWS CLI v2 + jq
+
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+ACCOUNT_ALIAS=$(aws iam list-account-aliases --query 'AccountAliases[0]' --output text 2>/dev/null)
+
+echo "🔎 Discovering AWS Security Tools (All Regions)"
+echo "Account ID   : $ACCOUNT_ID"
+echo "Account Alias: ${ACCOUNT_ALIAS:-N/A}"
+echo "---------------------------------------------------------------"
+
+REGIONS=$(aws ec2 describe-regions --query "Regions[].RegionName" --output text)
+
+for REGION in $REGIONS; do
+  echo "=== Region: $REGION ==="
+
+  ### GuardDuty
+  GD_DETECTOR=$(aws guardduty list-detectors --region $REGION --query 'DetectorIds[0]' --output text 2>/dev/null)
+  if [ "$GD_DETECTOR" != "None" ] && [ "$GD_DETECTOR" != "" ]; then
+      echo "  [GuardDuty] Enabled ✅ (Detector: $GD_DETECTOR)"
+      aws guardduty list-findings --detector-id $GD_DETECTOR --region $REGION \
+          --finding-statistic-types COUNT_BY_SEVERITY \
+          --output json | jq .
+  else
+      echo "  [GuardDuty] Not Enabled ❌"
+  fi
+
+  ### Security Hub
+  if aws securityhub describe-hub --region $REGION >/dev/null 2>&1; then
+      echo "  [Security Hub] Enabled ✅"
+      echo "    Standards:"
+      aws securityhub get-enabled-standards --region $REGION \
+          --query 'StandardsSubscriptions[*].StandardsArn' --output text
+  else
+      echo "  [Security Hub] Not Enabled ❌"
+  fi
+
+  ### Control Tower (only supported in home region, usually us-east-1 or us-west-2)
+  if aws controltower list-enabled-controls --region $REGION >/dev/null 2>&1; then
+      echo "  [Control Tower] Present ✅"
+      aws controltower list-enabled-controls --region $REGION \
+          --query 'EnabledControls[0:5].ControlIdentifier' --output text
+  else
+      echo "  [Control Tower] Not Present (or not supported in this region)"
+  fi
+
+  echo ""
+done
+
+echo "✅ Discovery Complete for Account $ACCOUNT_ID ($ACCOUNT_ALIAS)"
